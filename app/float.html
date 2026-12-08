@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    background: transparent;
+    height: 100%;
+    overflow: hidden;
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -webkit-app-region: drag;  /* 整窗可拖动 */
+  }
+  :root {
+    --bg: #0f141c;
+    --panel: #151b26;
+    --border: #2a2f38;
+    --text: #e6e8ea;
+    --muted: #8b949e;
+    --up: #f23645;      /* 涨=红 */
+    --down: #0abf53;    /* 跌=绿 */
+    --accent: #f7931a;
+  }
+  #card {
+    margin: 10px;
+    background: rgba(15, 20, 28, 0.96);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px 16px;
+    height: calc(100% - 20px);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    box-shadow: 0 8px 32px rgba(0,0,0,.55);
+    cursor: move;
+    -webkit-app-region: drag;  /* 整张卡片可拖动 */
+  }
+  /* 按钮类元素需要 no-drag 才能响应点击 */
+  .no-drag {
+    -webkit-app-region: no-drag;
+  }
+  .row-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .coin-icon {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: var(--accent);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 800; font-size: 12px; flex: none;
+  }
+  .coin-name { font-size: 13px; font-weight: 700; color: var(--text); }
+  .coin-tag { font-size: 10px; color: var(--muted); }
+  .coin-select {
+    margin-left: auto;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    outline: none;
+  }
+  .coin-select:hover { border-color: var(--accent); }
+  .price {
+    font-size: 30px; font-weight: 800; line-height: 1.1;
+    color: var(--text); font-variant-numeric: tabular-nums;
+    letter-spacing: -.5px;
+  }
+  .price.up { color: var(--up); }
+  .price.down { color: var(--down); }
+  .change-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; }
+  .change-pill {
+    padding: 2px 8px; border-radius: 6px; font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .change-pill.up { background: rgba(242,54,69,.15); color: var(--up); }
+  .change-pill.down { background: rgba(10,191,83,.15); color: var(--down); }
+  .hi-lo { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .hint {
+    margin-top: 8px; font-size: 10px; color: var(--muted);
+    border-top: 1px dashed var(--border); padding-top: 7px;
+    text-align: center; letter-spacing: .5px;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .kline-btn {
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 3px 10px;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    letter-spacing: .5px;
+    transition: opacity .15s;
+    -webkit-app-region: no-drag;
+  }
+  .kline-btn:hover { opacity: .85; }
+  .status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--down); margin-right: 4px; vertical-align: middle; }
+  .status-dot.err { background: var(--up); }
+  .status-dot.loading { background: var(--accent); animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .3; } }
+</style>
+</head>
+<body>
+  <div id="card" title="拖动移动 · 点击 K线 按钮查看走势">
+    <div class="row-head">
+      <div class="coin-icon" id="coin-icon">₿</div>
+      <span class="coin-name" id="coin-name">Bitcoin</span>
+      <span class="coin-tag" id="coin-tag">BTC/USD</span>
+      <select class="coin-select" id="coin-select" title="切换币对"></select>
+    </div>
+    <div class="price" id="price">--</div>
+    <div class="change-row">
+      <span class="change-pill" id="change">--</span>
+      <span class="hi-lo" id="hilo">24h -- / --</span>
+    </div>
+    <div class="hint">
+      <span class="status-dot" id="dot"></span><span id="status">加载中…</span>
+      <button class="kline-btn" id="kline-btn">K线</button>
+    </div>
+  </div>
+
+<script>
+(function () {
+  function $(id) { return document.getElementById(id); }
+  function fmtPrice(v) {
+    if (v == null) return "--";
+    if (v >= 1000) return v.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+    if (v >= 1) return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return v.toFixed(4);
+  }
+  function setStatus(text, cls) {
+    $("status").textContent = text;
+    var dot = $("dot");
+    dot.className = "status-dot" + (cls ? " " + cls : "");
+  }
+  function applyColor(el, change) {
+    el.classList.remove("up", "down");
+    if (change == null) return;
+    el.classList.add(change >= 0 ? "up" : "down");
+  }
+
+  // 当前币对状态
+  var currentCoin = 'BTC';
+  // 内置兜底列表（getCoins 失败时用）
+  var COIN_LIST = [
+    { coin: 'BTC', name: 'Bitcoin', icon: '₿' },
+    { coin: 'ETH', name: 'Ethereum', icon: 'Ξ' },
+    { coin: 'SOL', name: 'Solana', icon: '◎' },
+    { coin: 'XRP', name: 'XRP', icon: '✕' },
+    { coin: 'DOGE', name: 'Dogecoin', icon: 'Ð' },
+    { coin: 'ADA', name: 'Cardano', icon: '₳' },
+    { coin: 'BNB', name: 'BNB', icon: 'B' },
+    { coin: 'AVAX', name: 'Avalanche', icon: 'A' },
+    { coin: 'LINK', name: 'Chainlink', icon: '⬡' },
+    { coin: 'SUI', name: 'Sui', icon: 'S' },
+    { coin: 'TRX', name: 'TRON', icon: 'T' },
+    { coin: 'kPEPE', name: 'Pepe', icon: 'P' },
+    { coin: 'WIF', name: 'dogwifhat', icon: 'W' },
+    { coin: 'ARB', name: 'Arbitrum', icon: 'A' },
+    { coin: 'OP', name: 'Optimism', icon: 'O' },
+    { coin: 'DOT', name: 'Polkadot', icon: '●' },
+  ];
+  function coinInfo(c) {
+    var cu = (c || '').toUpperCase();
+    for (var i = 0; i < COIN_LIST.length; i++) if (COIN_LIST[i].coin === cu) return COIN_LIST[i];
+    return { coin: cu, name: cu, icon: cu.charAt(0) };
+  }
+  function applyCoinUI(c) {
+    var info = coinInfo(c);
+    $("coin-icon").textContent = info.icon;
+    $("coin-name").textContent = info.name;
+    $("coin-tag").textContent = info.coin + "/USD";
+  }
+  // 初始化下拉框
+  function initCoinSelect() {
+    var sel = $("coin-select");
+    COIN_LIST.forEach(function (it) {
+      var opt = document.createElement("option");
+      opt.value = it.coin;
+      opt.textContent = it.coin;
+      sel.appendChild(opt);
+    });
+    sel.value = currentCoin;
+    if (window.btcWidget && window.btcWidget.getCoins) {
+      window.btcWidget.getCoins().then(function (d) {
+        if (d && d.ok && d.coins && d.coins.length) {
+          COIN_LIST = d.coins;
+          sel.innerHTML = "";
+          COIN_LIST.forEach(function (it) {
+            var o = document.createElement("option");
+            o.value = it.coin; o.textContent = it.coin;
+            sel.appendChild(o);
+          });
+          sel.value = currentCoin;
+        }
+      }).catch(function () {});
+    }
+    sel.addEventListener("change", function () {
+      switchCoin(sel.value);
+    });
+  }
+
+  function render(d) {
+    var p = d.price, ch = d.change_percent;
+    var pe = $("price");
+    pe.textContent = "$" + fmtPrice(p);
+    applyColor(pe, ch);
+    var ce = $("change");
+    if (ch == null) { ce.textContent = "--"; ce.className = "change-pill"; }
+    else {
+      ce.textContent = (ch >= 0 ? "+" : "") + ch.toFixed(2) + "%";
+      ce.className = "change-pill " + (ch >= 0 ? "up" : "down");
+    }
+    $("hilo").textContent = "24h " + fmtPrice(d.high_24h) + " / " + fmtPrice(d.low_24h);
+    setStatus("更新 " + new Date().toTimeString().slice(0,8), "");
+  }
+  function renderErr(msg) {
+    $("price").textContent = "--";
+    $("price").classList.remove("up", "down");
+    $("change").textContent = "--";
+    $("change").className = "change-pill";
+    $("hilo").textContent = "24h -- / --";
+    setStatus(msg || "获取失败", "err");
+  }
+
+  // 低频数据（涨跌幅、24h高低价）通过主进程 IPC 获取（主进程 Node 直连，绕过 CORS）
+  var restData = { change_percent: null, high_24h: null, low_24h: null };
+  function fetchRest() {
+    if (!window.btcWidget || !window.btcWidget.getPrice) return;
+    window.btcWidget.getPrice(currentCoin)
+      .then(function (d) {
+        if (d && d.ok) {
+          restData.change_percent = d.change_percent;
+          restData.high_24h = d.high_24h;
+          restData.low_24h = d.low_24h;
+        }
+      })
+      .catch(function () { /* IPC 失败不影响 WS 价格显示 */ });
+  }
+
+  // 实时价格：WebSocket 订阅 Hyperliquid trades
+  var livePrice = null;
+  function updatePrice(price) {
+    livePrice = price;
+    var pe = $("price");
+    pe.textContent = "$" + fmtPrice(price);
+    // 涨跌颜色基于 restData.change_percent
+    applyColor(pe, restData.change_percent);
+    var ce = $("change");
+    if (restData.change_percent == null) { ce.textContent = "--"; ce.className = "change-pill"; }
+    else {
+      var ch = restData.change_percent;
+      ce.textContent = (ch >= 0 ? "+" : "") + ch.toFixed(2) + "%";
+      ce.className = "change-pill " + (ch >= 0 ? "up" : "down");
+    }
+    $("hilo").textContent = "24h " + fmtPrice(restData.high_24h) + " / " + fmtPrice(restData.low_24h);
+    setStatus("实时 " + new Date().toTimeString().slice(0,8), "");
+  }
+
+  var ws = null, wsRetry = 0;
+  var subscribedCoin = null;   // 当前 WS 已订阅的币
+  function connectWS() {
+    try {
+      ws = new WebSocket("wss://api.hyperliquid.xyz/ws");
+    } catch (e) { fallbackPolling(); return; }
+
+    ws.onopen = function () {
+      wsRetry = 0;
+      setStatus("已连接实时行情", "");
+      subscribeTrades();
+    };
+    ws.onmessage = function (e) {
+      try {
+        var msg = JSON.parse(e.data);
+        if (msg.channel === "trades" && msg.data && msg.data.length) {
+          // 取本批次最后一笔成交价作为最新价
+          var last = msg.data[msg.data.length - 1];
+          if (last && last.px != null) updatePrice(parseFloat(last.px));
+        }
+      } catch (err) { /* 忽略解析错误 */ }
+    };
+    ws.onclose = function () { subscribedCoin = null; reconnectWS(); };
+    ws.onerror = function () { /* 触发 onclose */ };
+  }
+  function subscribeTrades() {
+    if (!ws || ws.readyState !== 1) return;
+    // 退订旧币，订阅新币
+    if (subscribedCoin && subscribedCoin !== currentCoin) {
+      ws.send(JSON.stringify({ method: "unsubscribe", subscription: { type: "trades", coin: subscribedCoin } }));
+    }
+    ws.send(JSON.stringify({ method: "subscribe", subscription: { type: "trades", coin: currentCoin } }));
+    subscribedCoin = currentCoin;
+  }
+  function switchCoin(coin) {
+    if (!coin || coin === currentCoin) return;
+    currentCoin = coin.toUpperCase();
+    applyCoinUI(currentCoin);
+    // 清空旧数据，重新拉取
+    restData = { change_percent: null, high_24h: null, low_24h: null };
+    $("price").textContent = "--";
+    $("price").classList.remove("up", "down");
+    $("change").textContent = "--"; $("change").className = "change-pill";
+    $("hilo").textContent = "24h -- / --";
+    setStatus("切换中…", "loading");
+    fetchRest();
+    subscribeTrades();
+  }
+
+  function reconnectWS() {
+    wsRetry++;
+    setStatus("重连中…", "loading");
+    var delay = Math.min(wsRetry * 1000, 10000);
+    setTimeout(connectWS, delay);
+  }
+
+  // 降级：WS 连不上时，回退到主进程 IPC 轮询价格
+  var fallbackTimer = null;
+  function fallbackPolling() {
+    if (fallbackTimer) return;
+    setStatus("WS 不可用，回退轮询", "err");
+    fallbackTimer = setInterval(function () {
+      if (!window.btcWidget || !window.btcWidget.getPrice) return;
+      window.btcWidget.getPrice(currentCoin)
+        .then(function (d) { if (d && d.ok) { restData = d; updatePrice(d.price); } });
+    }, 1000);
+  }
+
+  // 点击「K线」按钮 → 打开 K 线窗口（带上当前币对）
+  $("kline-btn").addEventListener("click", function () {
+    if (window.btcWidget) window.btcWidget.openChart(currentCoin);
+  });
+  // 双击卡片 → 也可打开 K 线（备用）
+  $("card").addEventListener("dblclick", function () {
+    if (window.btcWidget) window.btcWidget.openChart(currentCoin);
+  });
+  // 右键 → 退出
+  document.addEventListener("contextmenu", function (e) {
+    e.preventDefault();
+    if (window.btcWidget) window.btcWidget.quit();
+  });
+
+  // 启动：初始化下拉框 → 拉一次 REST → 连 WS 实时价格
+  initCoinSelect();
+  applyCoinUI(currentCoin);
+  fetchRest();
+  connectWS();
+  setInterval(fetchRest, 30000);  // 涨跌幅/高低价 30 秒刷新一次
+})();
+</script>
+</body>
+</html>

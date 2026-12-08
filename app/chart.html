@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>BTC/USD · K线</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    background: #0f141c;
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  :root {
+    --bg: #0f141c; --panel: #151b26; --border: #2a2f38;
+    --text: #e6e8ea; --muted: #8b949e;
+    --up: #f23645; --down: #0abf53; --accent: #f7931a;
+  }
+  .chart-head {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 16px; border-bottom: 1px solid var(--border); flex: none;
+  }
+  .coin-icon {
+    width: 26px; height: 26px; border-radius: 50%; background: var(--accent);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 800; font-size: 14px; flex: none;
+  }
+  .chart-title { font-size: 15px; font-weight: 700; color: var(--text); }
+  .coin-select {
+    background: var(--panel); color: var(--text);
+    border: 1px solid var(--border); border-radius: 7px;
+    padding: 4px 6px; font-size: 12px; font-weight: 600;
+    cursor: pointer; outline: none;
+  }
+  .coin-select:hover { border-color: var(--accent); }
+  .chart-price { margin-left: auto; font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); }
+  .chart-price.up { color: var(--up); }
+  .chart-price.down { color: var(--down); }
+  .btn {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 5px 10px; font-size: 12px; cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-back { margin-left: 6px; }
+  .chart-toolbar {
+    display: flex; gap: 6px; align-items: center; padding: 8px 16px;
+    flex: none; flex-wrap: wrap;
+  }
+  .chart-toolbar .label { color: var(--muted); font-size: 11px; margin-right: 2px; }
+  #chart-wrap { flex: 1; position: relative; min-height: 0; padding: 4px 8px 8px; }
+  #kline-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .chart-foot {
+    padding: 6px 16px 12px; font-size: 10px; color: var(--muted);
+    border-top: 1px solid var(--border); flex: none;
+    display: flex; gap: 14px; flex-wrap: wrap;
+  }
+  /* OHLC 信息框：固定在图表左上角（TradingView 风格，不跟随鼠标） */
+  .kline-tip {
+    position: absolute; z-index: 10; pointer-events: none;
+    top: 8px; left: 8px;
+    background: rgba(21, 27, 38, 0.88); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; font-size: 11px; line-height: 1.75;
+    color: var(--text); box-shadow: 0 4px 16px rgba(0,0,0,.5);
+    white-space: nowrap; display: none;
+  }
+  .kline-tip .t { color: var(--muted); font-size: 10px; margin-bottom: 2px; }
+  .kline-tip .row { display: flex; gap: 9px; }
+  .kline-tip .k { color: var(--muted); }
+  .kline-tip .v { font-variant-numeric: tabular-nums; }
+  .kline-tip .v.up { color: var(--up); }
+  .kline-tip .v.down { color: var(--down); }
+</style>
+</head>
+<body>
+  <div class="chart-head">
+    <div class="coin-icon" id="coin-icon">₿</div>
+    <span class="chart-title" id="chart-title">BTC/USD · K线</span>
+    <select class="coin-select" id="coin-select" title="切换币对"></select>
+    <span class="chart-price" id="chart-price">--</span>
+    <button class="btn btn-back" id="btn-back">返回浮窗</button>
+  </div>
+  <div class="chart-toolbar">
+    <span class="label">周期</span>
+    <button class="btn tf" data-m="1">1m</button>
+    <button class="btn tf" data-m="5">5m</button>
+    <button class="btn tf" data-m="15">15m</button>
+    <button class="btn tf active" data-m="60">1h</button>
+    <button class="btn tf" data-m="240">4h</button>
+    <button class="btn tf" data-m="1440">1d</button>
+    <span class="label" style="margin-left:10px">指标</span>
+    <button class="btn ind active" id="btn-ma">MA</button>
+    <button class="btn ind" id="btn-vol">成交量</button>
+    <button class="btn ind" id="btn-macd">MACD</button>
+    <span class="label" style="margin-left:10px">画线</span>
+    <button class="btn draw" id="btn-line">直线</button>
+    <button class="btn draw" id="btn-fib">黄金分割</button>
+    <button class="btn draw" id="btn-clear-draw">清除</button>
+    <span class="label" style="margin-left:10px">滚轮缩放 · 拖拽平移</span>
+  </div>
+  <div id="chart-wrap"><canvas id="kline-canvas"></canvas><div class="kline-tip" id="kline-tip"></div></div>
+  <div class="chart-foot">
+    <span id="foot-meta">—</span>
+    <span style="margin-left:auto">数据来源 Hyperliquid · 仅供参考，不构成投资建议</span>
+  </div>
+
+<script>
+(function () {
+  var currentInterval = 60;
+  var prevInterval = 60;
+  var currentCoin = 'BTC';   // 当前币对
+  function $(id) { return document.getElementById(id); }
+  function fmtPrice(v) {
+    if (v == null) return "--";
+    if (v >= 1000) return v.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+    if (v >= 1) return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return v.toFixed(4);
+  }
+
+  // 币对列表（内置兜底，getCoins 成功后覆盖）
+  var COIN_LIST = [
+    { coin: 'BTC', name: 'Bitcoin', icon: '₿' },
+    { coin: 'ETH', name: 'Ethereum', icon: 'Ξ' },
+    { coin: 'SOL', name: 'Solana', icon: '◎' },
+    { coin: 'XRP', name: 'XRP', icon: '✕' },
+    { coin: 'DOGE', name: 'Dogecoin', icon: 'Ð' },
+    { coin: 'ADA', name: 'Cardano', icon: '₳' },
+    { coin: 'BNB', name: 'BNB', icon: 'B' },
+    { coin: 'AVAX', name: 'Avalanche', icon: 'A' },
+    { coin: 'LINK', name: 'Chainlink', icon: '⬡' },
+    { coin: 'SUI', name: 'Sui', icon: 'S' },
+    { coin: 'TRX', name: 'TRON', icon: 'T' },
+    { coin: 'kPEPE', name: 'Pepe', icon: 'P' },
+    { coin: 'WIF', name: 'dogwifhat', icon: 'W' },
+    { coin: 'ARB', name: 'Arbitrum', icon: 'A' },
+    { coin: 'OP', name: 'Optimism', icon: 'O' },
+    { coin: 'DOT', name: 'Polkadot', icon: '●' },
+  ];
+  function coinInfo(c) {
+    var cu = (c || '').toUpperCase();
+    for (var i = 0; i < COIN_LIST.length; i++) if (COIN_LIST[i].coin === cu) return COIN_LIST[i];
+    return { coin: cu, name: cu, icon: cu.charAt(0) };
+  }
+  function applyCoinUI(c) {
+    var info = coinInfo(c);
+    $("coin-icon").textContent = info.icon;
+    $("chart-title").textContent = info.coin + "/USD · K线";
+  }
+  function initCoinSelect() {
+    var sel = $("coin-select");
+    COIN_LIST.forEach(function (it) {
+      var opt = document.createElement("option");
+      opt.value = it.coin; opt.textContent = it.coin;
+      sel.appendChild(opt);
+    });
+    sel.value = currentCoin;
+    if (window.btcWidget && window.btcWidget.getCoins) {
+      window.btcWidget.getCoins().then(function (d) {
+        if (d && d.ok && d.coins && d.coins.length) {
+          COIN_LIST = d.coins;
+          sel.innerHTML = "";
+          COIN_LIST.forEach(function (it) {
+            var o = document.createElement("option");
+            o.value = it.coin; o.textContent = it.coin;
+            sel.appendChild(o);
+          });
+          sel.value = currentCoin;
+        }
+      }).catch(function () {});
+    }
+    sel.addEventListener("change", function () { switchCoin(sel.value); });
+  }
+  function switchCoin(coin) {
+    if (!coin || coin.toUpperCase() === currentCoin) return;
+    currentCoin = coin.toUpperCase();
+    applyCoinUI(currentCoin);
+    // 重置视窗与缓冲 + 清空画线（锚点是时间戳+价格，切币后失效）
+    allCandles = []; offset = 0;
+    drawings = []; drawingDraft = null;
+    // 重新订阅 WS + 重拉 K 线 + 重拉价格
+    subscribeAll();
+    fetchKline();
+    fetchPriceRest();
+    updateChartPrice(null);
+  }
+
+  // ============ 视窗模型：数据缓冲 + 可见视窗 ============
+  // allCandles：完整数据缓冲（向前翻页加载更多历史时持续扩充）
+  // offset：视窗在缓冲中的起始索引（0 = 最右/最新）
+  // visibleCount：视窗内可见的 K 线根数（滚轮缩放调整）
+  var allCandles = [];
+  var offset = 0;        // 距离"最新端"的偏移（0=贴最新，>0 表示向左查看更早历史）
+  var visibleCount = 90;
+  var MIN_VISIBLE = 15, MAX_VISIBLE = 2500;   // 上限提高，支持 4h 缩放到约 1 年（~2190 根）
+  var loadingMore = false;
+  var bufStart = 0;      // 当前可见切片在 allCandles 中的起始索引（供 MA 全量对齐）
+
+  // 记录每根 K 线在画布上的 x 范围 + 对应数据，供悬停命中检测
+  var hitRects = [];
+  var plotRect = null;   // {padL, plotW, padT, plotH, maxP, minP, xAt, yAt, volMax}
+  var crossX = -1, crossY = -1;   // 十字线当前坐标（CSS 像素，-1 = 未显示）
+  var showMA = true, showVol = true, showMACD = true;
+
+  // ============ 画线工具：直线 + 黄金分割（斐波那契回撤） ============
+  // 锚点用「价格 + 时间戳」存储（而非画布像素），缩放/平移时线条跟随 K 线
+  var drawMode = null;        // null | 'line' | 'fib'
+  var drawings = [];          // 已完成的画线 [{type, p1:{t,price}, p2:{t,price}}]
+  var drawingDraft = null;    // 正在绘制的草稿（按下后拖动中）
+  var FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+
+  // 当前视窗内的 K 线切片（offset=0 取最新 visibleCount 根；offset 增大则向左看更早）
+  function visibleCandles() {
+    var end = allCandles.length - offset;       // 从缓冲最右端（最新）往左偏移 offset
+    var start = end - visibleCount;
+    if (start < 0) start = 0;
+    bufStart = start;                            // 记录切片在缓冲中的起始索引
+    return allCandles.slice(start, end);
+  }
+
+  // 计算 MA（简单移动平均，基于收盘价）
+  function calcMA(arr, period) {
+    var out = new Array(arr.length).fill(null);
+    var sum = 0;
+    for (var i = 0; i < arr.length; i++) {
+      sum += arr[i].c;
+      if (i >= period) sum -= arr[i - period].c;
+      if (i >= period - 1) out[i] = sum / period;
+    }
+    return out;
+  }
+
+  // 计算 EMA（指数移动平均）
+  function calcEMA(arr, period) {
+    var out = new Array(arr.length).fill(null);
+    if (!arr.length) return out;
+    var k = 2 / (period + 1);
+    var prev = null;
+    for (var i = 0; i < arr.length; i++) {
+      if (prev == null) { prev = arr[i].c; }
+      else { prev = arr[i].c * k + prev * (1 - k); }
+      out[i] = prev;
+    }
+    return out;
+  }
+
+  // 计算 MACD(12,26,9)：返回 {dif, dea, macd}（macd = 2*(dif-dea)，即柱状图）
+  function calcMACD(arr) {
+    var len = arr.length;
+    var dif = new Array(len).fill(null);
+    var dea = new Array(len).fill(null);
+    var macd = new Array(len).fill(null);
+    if (!len) return { dif: dif, dea: dea, macd: macd };
+    var ema12 = calcEMA(arr, 12);
+    var ema26 = calcEMA(arr, 26);
+    // DIF = EMA12 - EMA26
+    for (var i = 0; i < len; i++) {
+      if (ema12[i] != null && ema26[i] != null) dif[i] = ema12[i] - ema26[i];
+    }
+    // DEA = DIF 的 9 日 EMA
+    var k = 2 / (9 + 1);
+    var prevDea = null;
+    for (var j = 0; j < len; j++) {
+      if (dif[j] == null) continue;
+      if (prevDea == null) prevDea = dif[j];
+      else prevDea = dif[j] * k + prevDea * (1 - k);
+      dea[j] = prevDea;
+    }
+    // MACD 柱 = 2 * (DIF - DEA)
+    for (var m = 0; m < len; m++) {
+      if (dif[m] != null && dea[m] != null) macd[m] = 2 * (dif[m] - dea[m]);
+    }
+    return { dif: dif, dea: dea, macd: macd };
+  }
+
+  function drawKline(candles) {
+    var canvas = $("kline-canvas");
+    var wrap = $("chart-wrap");
+    var dpr = window.devicePixelRatio || 1;
+    var w = wrap.clientWidth, h = wrap.clientHeight;
+    if (w < 10 || h < 10) return;
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    canvas.style.width = w + "px"; canvas.style.height = h + "px";
+    var ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    var padL = 8, padR = 66, padT = 10, padB = 22;
+    // 副图布局：成交量 + MACD 两个副图，按比例分配高度
+    var subCount = (showVol ? 1 : 0) + (showMACD ? 1 : 0);
+    var subTotalH = subCount > 0 ? Math.floor(h * 0.32) : 0;   // 副图总高度约占 32%
+    var volH = showVol ? (showMACD ? Math.floor(subTotalH * 0.5) : subTotalH) : 0;
+    var macdH = showMACD ? (showVol ? Math.floor(subTotalH * 0.5) : subTotalH) : 0;
+    var priceH = h - padT - padB - volH - macdH;             // 主图（价格）高度
+    var plotW = w - padL - padR;
+    ctx.clearRect(0, 0, w, h);
+    plotRect = { padL: padL, plotW: plotW, padT: padT, plotH: priceH, volH: volH, macdH: macdH, padB: padB };
+    hitRects = [];
+    if (!candles || candles.length === 0) {
+      ctx.fillStyle = "#8b949e"; ctx.font = "13px 'Microsoft YaHei'";
+      ctx.textAlign = "center"; ctx.fillText("暂无 K 线数据", w/2, h/2);
+      return;
+    }
+    var highs = candles.map(function(c){return c.h;});
+    var lows = candles.map(function(c){return c.l;});
+    var maxP = Math.max.apply(null, highs), minP = Math.min.apply(null, lows);
+    var range = (maxP - minP) || 1;
+    maxP += range * 0.05; minP -= range * 0.05; range = maxP - minP;
+    plotRect.maxP = maxP; plotRect.minP = minP;
+    var vols = candles.map(function(c){return c.v;});
+    var volMax = Math.max.apply(null, vols) || 1;
+    plotRect.volMax = volMax;
+
+    var n = candles.length, cw = plotW / n, bodyW = Math.max(1, cw * 0.62);
+    function xAt(i) { return padL + cw * i + cw / 2; }
+    function yAt(p) { return padT + (maxP - p) / range * priceH; }
+    plotRect.xAt = xAt; plotRect.yAt = yAt;
+    // 画线所需上下文：时间戳→x 像素（在可见切片内线性插值）
+    plotRect.candles = candles;
+    plotRect.n = n; plotRect.cw = cw; plotRect.padL = padL; plotRect.padR = padR;
+    plotRect.padT = padT; plotRect.priceH = priceH;
+    plotRect.maxP = maxP; plotRect.minP = minP; plotRect.range = range;
+    // 时间戳 → x 像素（可见切片首尾时间做线性映射）
+    var t0 = candles[0].t, t1 = candles[n-1].t;
+    function tAtX(t) {
+      if (t1 <= t0) return padL;
+      var frac = (t - t0) / (t1 - t0);
+      return padL + frac * plotW;
+    }
+    // x 像素 → 时间戳（反向映射）
+    function xToT(x) {
+      if (plotW <= 0) return t0;
+      var frac = (x - padL) / plotW;
+      return t0 + frac * (t1 - t0);
+    }
+    plotRect.tAtX = tAtX;
+    plotRect.xToT = xToT;
+
+    // 网格 + 右侧价格刻度
+    ctx.strokeStyle = "#1f2630"; ctx.lineWidth = 1;
+    ctx.fillStyle = "#8b949e"; ctx.font = "10px 'Segoe UI'"; ctx.textAlign = "left";
+    var gridLines = 5;
+    for (var g = 0; g <= gridLines; g++) {
+      var pv = maxP - range * g / gridLines, y = yAt(pv);
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+      ctx.fillText(fmtPrice(pv), w - padR + 4, y + 3);
+    }
+    // 最新价虚线
+    var lastC = candles[n-1].c, lastY = yAt(lastC);
+    ctx.strokeStyle = "#f7931a"; ctx.setLineDash([4,4]);
+    ctx.beginPath(); ctx.moveTo(padL, lastY); ctx.lineTo(w - padR, lastY); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 均线（MA7 / MA25 / MA99）—— 基于整个缓冲 allCandles 计算，避免视窗移动导致断线
+    if (showMA) {
+      var maDefs = [[7, "#e8a33d"], [25, "#c74bd8"], [99, "#3dc9c9"]];
+      for (var m = 0; m < maDefs.length; m++) {
+        var period = maDefs[m][0], color = maDefs[m][1];
+        if (allCandles.length < period) continue;   // 缓冲不足 period 根则整条不画
+        var ma = calcMA(allCandles, period);        // 全量计算，连续
+        ctx.strokeStyle = color; ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        var started = false;
+        for (var i = 0; i < n; i++) {
+          var bi = bufStart + i;                    // 视窗第 i 根 → 缓冲中的真实索引
+          if (bi < 0 || bi >= ma.length || ma[bi] == null) continue;
+          var mx = xAt(i), my = yAt(ma[bi]);
+          if (!started) { ctx.moveTo(mx, my); started = true; }
+          else ctx.lineTo(mx, my);
+        }
+        ctx.stroke();
+      }
+    }
+
+    // K 线蜡烛
+    for (var i = 0; i < n; i++) {
+      var c = candles[i];
+      var up = c.c >= c.o, color = up ? "#f23645" : "#0abf53";
+      var x = xAt(i), yO = yAt(c.o), yC = yAt(c.c), yH = yAt(c.h), yL = yAt(c.l);
+      ctx.strokeStyle = color; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, yH); ctx.lineTo(x, yL); ctx.stroke();
+      var top = Math.min(yO, yC), bh = Math.max(1, Math.abs(yC - yO));
+      ctx.fillStyle = color; ctx.fillRect(x - bodyW/2, top, bodyW, bh);
+      hitRects.push({ x0: x - cw/2, x1: x + cw/2, candle: c });
+    }
+
+    // 成交量副图
+    if (showVol) {
+      var volTop = padT + priceH + 8;
+      var volH2 = volH - 12;
+      // 分隔线 + 标签
+      ctx.strokeStyle = "#1f2630"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, volTop - 4); ctx.lineTo(w - padR, volTop - 4); ctx.stroke();
+      ctx.fillStyle = "#8b949e"; ctx.font = "10px 'Segoe UI'"; ctx.textAlign = "left";
+      ctx.fillText("成交量 " + (candles[n-1].v >= 1000 ? (candles[n-1].v/1000).toFixed(2)+"K" : candles[n-1].v.toFixed(2)), padL, volTop + 4);
+      for (var vi = 0; vi < n; vi++) {
+        var vc = candles[vi];
+        var vup = vc.c >= vc.o, vcolor = vup ? "rgba(242,54,69,0.75)" : "rgba(10,191,83,0.75)";
+        var vh = vc.v / volMax * volH2;
+        ctx.fillStyle = vcolor;
+        ctx.fillRect(xAt(vi) - bodyW/2, volTop + 14 + (volH2 - vh), bodyW, vh);
+      }
+    }
+
+    // MACD 副图（DIF 红线 + DEA 蓝线 + 红绿柱）
+    if (showMACD) {
+      var macdTop = padT + priceH + volH + 8;
+      var macdH2 = macdH - 12;
+      // 分隔线
+      ctx.strokeStyle = "#1f2630"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, macdTop - 4); ctx.lineTo(w - padR, macdTop - 4); ctx.stroke();
+      // 标签
+      ctx.fillStyle = "#8b949e"; ctx.font = "10px 'Segoe UI'"; ctx.textAlign = "left";
+      ctx.fillText("MACD(12,26,9)", padL, macdTop + 4);
+      // 基于全量缓冲计算 MACD，按 bufStart 对齐，避免视窗移动导致断线/柱缺失
+      var macdRes = calcMACD(allCandles);
+      var dif = macdRes.dif, dea = macdRes.dea, macdArr = macdRes.macd;
+      // 求可见视窗内 DIF/DEA/MACD 的极值，确定 MACD 副图纵轴范围
+      var mmax = -Infinity, mmin = Infinity, hasVal = false;
+      for (var mi = 0; mi < n; mi++) {
+        var bi = bufStart + mi;
+        if (bi < 0 || bi >= allCandles.length) continue;
+        var dv = dif[bi], ev = dea[bi], mv = macdArr[bi];
+        if (dv != null) { hasVal = true; if (dv > mmax) mmax = dv; if (dv < mmin) mmin = dv; }
+        if (ev != null) { hasVal = true; if (ev > mmax) mmax = ev; if (ev < mmin) mmin = ev; }
+        if (mv != null) { hasVal = true; if (mv > mmax) mmax = mv; if (mv < mmin) mmin = mv; }
+      }
+      if (!hasVal) { mmax = 1; mmin = -1; }
+      // 对称扩展，保证零轴在副图中合理显示
+      var mrange = (mmax - mmin) || 1;
+      var mpad = mrange * 0.1;
+      mmax += mpad; mmin -= mpad;
+      var zeroY = macdTop + 14 + (mmax / (mmax - mmin)) * macdH2;   // 零轴 y 坐标
+      function macdY(v) { return macdTop + 14 + (mmax - v) / (mmax - mmin) * macdH2; }
+      // 零轴虚线
+      ctx.strokeStyle = "#3a4350"; ctx.setLineDash([3,3]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, zeroY); ctx.lineTo(w - padR, zeroY); ctx.stroke();
+      ctx.setLineDash([]);
+      // MACD 柱（红涨绿跌：macd>=0 红，<0 绿，参考币安配色）
+      for (var ci = 0; ci < n; ci++) {
+        var cbi = bufStart + ci;
+        if (cbi < 0 || cbi >= allCandles.length) continue;
+        var mv2 = macdArr[cbi];
+        if (mv2 == null) continue;
+        var barY = macdY(mv2);
+        var barColor = mv2 >= 0 ? "rgba(242,54,69,0.8)" : "rgba(10,191,83,0.8)";
+        ctx.fillStyle = barColor;
+        var bx = xAt(ci), bw = Math.max(1, cw * 0.55);
+        if (mv2 >= 0) ctx.fillRect(bx - bw/2, barY, bw, zeroY - barY);
+        else ctx.fillRect(bx - bw/2, zeroY, bw, barY - zeroY);
+      }
+      // DIF 快线（红） + DEA 慢线（蓝/青）
+      function drawMacdLine(arr2, color) {
+        ctx.strokeStyle = color; ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        var started = false;
+        for (var li = 0; li < n; li++) {
+          var lbi = bufStart + li;
+          if (lbi < 0 || lbi >= allCandles.length) continue;
+          var lv = arr2[lbi];
+          if (lv == null) continue;
+          var ly = macdY(lv);
+          if (!started) { ctx.moveTo(xAt(li), ly); started = true; }
+          else ctx.lineTo(xAt(li), ly);
+        }
+        ctx.stroke();
+      }
+      drawMacdLine(dif, "#f23645");   // DIF 红色
+      drawMacdLine(dea, "#3dc9c9");   // DEA 青色
+    }
+
+    // 时间轴标签
+    ctx.fillStyle = "#8b949e"; ctx.font = "10px 'Segoe UI'"; ctx.textAlign = "center";
+    var step = Math.max(1, Math.floor(n / 5));
+    for (var j = 0; j < n; j += step) {
+      var d = new Date(candles[j].t);
+      var label = d.getHours().toString().padStart(2,"0") + ":" + d.getMinutes().toString().padStart(2,"0");
+      if (currentInterval >= 1440) label = (d.getMonth()+1) + "/" + d.getDate();
+      else if (currentInterval >= 240) label = (d.getMonth()+1)+"/"+d.getDate()+" "+d.getHours()+":00";
+      ctx.fillText(label, xAt(j), padT + priceH + (showVol ? volH : 0) + (showMACD ? macdH : 0) + 14);
+    }
+
+    // 叠加画线工具（直线 + 黄金分割）
+    drawDrawings(ctx);
+
+    // 叠加十字瞄准线
+    if (crossX >= 0 && crossY >= 0) drawCrosshair(ctx, w, h, padL, padR, padT, priceH, crossX, crossY);
+  }
+
+  // 绘制所有已保存的画线 + 当前草稿
+  function drawDrawings(ctx) {
+    var pr = plotRect;
+    if (!pr || !pr.candles || !pr.yAt) return;
+    var yAt = pr.yAt, tAtX = pr.tAtX, padL = pr.padL, padR = pr.padR;
+    var maxP = pr.maxP, minP = pr.minP;
+    var all = drawings.concat(drawingDraft ? [drawingDraft] : []);
+    for (var d = 0; d < all.length; d++) {
+      var item = all[d];
+      if (!item || !item.p1 || !item.p2) continue;
+      if (item.type === 'line') {
+        drawOneLine(ctx, item);
+      } else if (item.type === 'fib') {
+        drawOneFib(ctx, item);
+      }
+    }
+  }
+
+  // 绘制一条直线（趋势线）
+  function drawOneLine(ctx, item) {
+    var pr = plotRect;
+    var x1 = pr.tAtX(item.p1.t), y1 = pr.yAt(item.p1.price);
+    var x2 = pr.tAtX(item.p2.t), y2 = pr.yAt(item.p2.price);
+    // 只绘制两端都在可见范围内的部分（clamp 到绘图区）
+    var padL = pr.padL, padR = pr.padR, padT = pr.padT, priceH = pr.priceH;
+    ctx.save();
+    ctx.strokeStyle = "#3b82f6";   // 蓝色，参考币安趋势线
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    // 端点小圆点
+    ctx.fillStyle = "#3b82f6";
+    ctx.beginPath(); ctx.arc(x1, y1, 3, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x2, y2, 3, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  // 绘制一条黄金分割（斐波那契回撤）
+  function drawOneFib(ctx, item) {
+    var pr = plotRect;
+    var x1 = pr.tAtX(item.p1.t), y1 = pr.yAt(item.p1.price);
+    var x2 = pr.tAtX(item.p2.t), y2 = pr.yAt(item.p2.price);
+    var padL = pr.padL, padR = pr.padR;
+    var p1 = item.p1.price, p2 = item.p2.price;
+    ctx.save();
+    // 每条比例线的价格 = p1 + (p2 - p1) * ratio（p1 是 0 起点，p2 是 1 终点）
+    var span = p2 - p1;
+    // 先画方向虚线（从 0 点到 1 点）
+    ctx.strokeStyle = "rgba(255,255,255,0.35)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4,4]);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.setLineDash([]);
+    // 每条水平线 + 比例标签 + 价格
+    var colors = ["#3b82f6","#22c55e","#eab308","#f97316","#ef4444","#a855f7","#ec4899"];
+    for (var i = 0; i < FIB_LEVELS.length; i++) {
+      var ratio = FIB_LEVELS[i];
+      var price = p1 + span * ratio;
+      var y = pr.yAt(price);
+      var color = colors[i % colors.length];
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(pr.padL + pr.plotW, y); ctx.stroke();
+      // 左侧标签：比例 + 价格
+      ctx.fillStyle = color;
+      ctx.font = "10px 'Segoe UI'";
+      ctx.textAlign = "left";
+      var lbl = ratio.toFixed(3) + " (" + fmtPrice(price) + ")";
+      ctx.fillText(lbl, padL + 3, y - 2);
+    }
+    // 起点/终点圆点
+    ctx.fillStyle = "#3b82f6";
+    ctx.beginPath(); ctx.arc(x1, y1, 3, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x2, y2, 3, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  // 绘制十字瞄准线：贯穿主图（+成交量）的横竖虚线 + 右侧价格标签
+  function drawCrosshair(ctx, w, h, padL, padR, padT, priceH, x, y) {
+    var maxP = plotRect.maxP, minP = plotRect.minP;
+    var yAt = plotRect.yAt;
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.55)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    // 竖线（贯穿主图 + 成交量副图 + MACD 副图）
+    var crossBottom = padT + priceH + (plotRect.volH || 0) + (plotRect.macdH || 0);
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, crossBottom); ctx.stroke();
+    // 横线（仅主图）
+    if (y >= padT && y <= padT + priceH) {
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // 右侧价格标签（跟随横线，红/绿底）
+    if (y >= padT && y <= padT + priceH) {
+      var price = maxP - (y - padT) / priceH * (maxP - minP);
+      var priceTxt = fmtPrice(price);
+      ctx.font = "11px 'Segoe UI'";
+      var pw = ctx.measureText(priceTxt).width + 10;
+      ctx.fillStyle = "#f23645";
+      roundRect(ctx, w - padR + 2, y - 9, pw, 18, 3);
+      ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.fillText(priceTxt, w - padR + 7, y);
+    }
+    ctx.restore();
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    r = Math.min(r, w/2, h/2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function updateFootMeta() {
+    var vs = visibleCandles();
+    var meta = "周期 " + intervalToStr(currentInterval) + " · 可见 " + vs.length + " 根";
+    if (vs.length) {
+      var first = vs[0], last = vs[vs.length-1];
+      var chg = (last.c - first.o) / first.o * 100;
+      meta += " · 区间 " + (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%";
+    }
+    if (offset > 0) meta += " · 已查看更早 " + offset + " 根";
+    $("foot-meta").textContent = meta;
+  }
+
+  function renderKline(d, keepView) {
+    // keepView = true 时保留当前视窗位置（仅增量更新数据，不重置 offset）
+    var prevOffset = offset;
+    allCandles = d.candles || [];
+    if (keepView) {
+      // 尽量保持视窗内容：以时间戳对齐，重新定位 offset
+      offset = Math.max(0, Math.min(prevOffset, allCandles.length - visibleCount));
+    } else {
+      offset = 0;
+    }
+    drawKline(visibleCandles());
+    updateFootMeta();
+  }
+  function fetchKline(keepView) {
+    if (!keepView) $("foot-meta").textContent = "加载中…";
+    if (!window.btcWidget || !window.btcWidget.getKline) { if (!keepView) $("foot-meta").textContent = "数据通道未就绪"; return; }
+    window.btcWidget.getKline(currentInterval, 500, null, currentCoin)
+      .then(function (d) {
+        if (d && d.ok) renderKline(d, keepView);
+        else if (!keepView) $("foot-meta").textContent = (d && d.error) || "K线获取失败";
+      })
+      .catch(function () { if (!keepView) $("foot-meta").textContent = "K线获取失败"; });
+  }
+  // 向前翻页：加载更早的历史 K 线（beforeTime = 当前缓冲最早一根的开盘时间）
+  function loadMoreHistory() {
+    if (loadingMore || !allCandles.length) return;
+    if (!window.btcWidget || !window.btcWidget.getKline) return;
+    var earliest = allCandles[0].t;
+    loadingMore = true;
+    window.btcWidget.getKline(currentInterval, 200, earliest, currentCoin)
+      .then(function (d) {
+        loadingMore = false;
+        if (d && d.ok && d.candles && d.candles.length) {
+          var older = d.candles;
+          // 去重后前插到缓冲头部
+          var exist = {};
+          allCandles.forEach(function (c) { exist[c.t] = true; });
+          var toAdd = older.filter(function (c) { return !exist[c.t]; });
+          if (toAdd.length) {
+            allCandles = toAdd.concat(allCandles);
+            // offset 是「从最右端（最新）往左数」的相对距离，前插历史不影响右端位置，故 offset 保持不变
+            drawKline(visibleCandles());
+            updateFootMeta();
+          }
+        }
+      })
+      .catch(function () { loadingMore = false; });
+  }
+  // 顶部价格：WebSocket 实时推送（trades），涨跌颜色用 IPC 的 change_percent
+  var changePct = null;
+  function fetchPriceRest() {
+    if (!window.btcWidget || !window.btcWidget.getPrice) return;
+    window.btcWidget.getPrice(currentCoin)
+      .then(function (d) { if (d && d.ok && d.change_percent != null) changePct = d.change_percent; });
+  }
+  function updateChartPrice(p) {
+    var el = $("chart-price");
+    if (p == null) { el.textContent = "--"; el.classList.remove("up", "down"); return; }
+    el.textContent = "$" + fmtPrice(p);
+    el.classList.remove("up", "down");
+    if (changePct != null) el.classList.add(changePct >= 0 ? "up" : "down");
+  }
+  // 实时 K 线：candle 增量合并到数据缓冲（仅在贴最新时生效）
+  function applyLiveCandle(cd) {
+    if (!allCandles.length) return;
+    // WS 推送的 o/h/l/c/v 是字符串，统一转 number（与历史 REST 数据保持一致）
+    function n(x) { return parseFloat(x); }
+    var live = { t: cd.t, o: n(cd.o), h: n(cd.h), l: n(cd.l), c: n(cd.c), v: n(cd.v), n: n(cd.n) };
+    var last = allCandles[allCandles.length - 1];
+    // candle.t 是当前这根 K 线的开盘时间；与最后一根对齐
+    if (last.t === live.t) {
+      // 未收盘，原地更新最后一根
+      last.o = live.o; last.h = live.h; last.l = live.l; last.c = live.c; last.v = live.v; last.n = live.n;
+    } else if (live.t > last.t) {
+      // 新的一根已开始，追加
+      allCandles.push(live);
+    }
+    drawKline(visibleCandles());
+    updateFootMeta();
+    // 若鼠标正悬停在最后一根（实时更新的那根），同步刷新 tooltip 的 OHLC
+    if (hoverIndex >= 0) {
+      var vs = visibleCandles();
+      if (hoverIndex < vs.length) showTip(vs[hoverIndex]);
+    }
+  }
+
+  function intervalToStr(m) {
+    if (m <= 1) return "1m"; if (m <= 3) return "3m"; if (m <= 5) return "5m";
+    if (m <= 15) return "15m"; if (m <= 30) return "30m"; if (m <= 60) return "1h";
+    if (m <= 120) return "2h"; if (m <= 240) return "4h"; if (m <= 480) return "8h";
+    if (m <= 720) return "12h"; return "1d";
+  }
+
+  // ---- 悬停显示 OHLC ----
+  function fmtTime(t) {
+    var d = new Date(t);
+    function p2(n) { return n.toString().padStart(2, "0"); }
+    // 完整显示：年-月-日 时:分（分钟级周期再补秒）
+    var base = d.getFullYear() + "-" + p2(d.getMonth()+1) + "-" + p2(d.getDate()) +
+               " " + p2(d.getHours()) + ":" + p2(d.getMinutes());
+    if (currentInterval <= 60) base += ":" + p2(d.getSeconds());
+    return base;
+  }
+  function showTip(candle) {
+    var tip = $("kline-tip");
+    var up = candle.c >= candle.o;
+    var chg = (candle.c - candle.o) / candle.o * 100;
+    var cls = up ? "up" : "down";
+    tip.innerHTML =
+      '<div class="t">' + fmtTime(candle.t) + ' · ' + intervalToStr(currentInterval) + '</div>' +
+      '<div class="row">' +
+        '<span class="k">开</span><span class="v ' + cls + '">' + fmtPrice(candle.o) + '</span>' +
+        '<span class="k">高</span><span class="v ' + cls + '">' + fmtPrice(candle.h) + '</span>' +
+        '<span class="k">低</span><span class="v ' + cls + '">' + fmtPrice(candle.l) + '</span>' +
+        '<span class="k">收</span><span class="v ' + cls + '">' + fmtPrice(candle.c) + '</span>' +
+      '</div>' +
+      '<div class="row">' +
+        '<span class="k">涨跌</span><span class="v ' + cls + '">' + (chg >= 0 ? "+" : "") + chg.toFixed(2) + '%</span>' +
+        '<span class="k">量</span><span class="v">' + (typeof candle.v === "number" ? candle.v.toFixed(2) : "--") + '</span>' +
+      '</div>';
+    tip.style.display = "block";   // 固定在左上角，不跟随鼠标
+  }
+  function hideTip() { $("kline-tip").style.display = "none"; }
+
+  var canvasEl = $("kline-canvas");
+  var hoverIndex = -1;   // 当前悬停的 K 线索引（-1 = 无）
+
+  function refresh() {
+    if (allCandles.length) drawKline(visibleCandles());
+  }
+
+  canvasEl.addEventListener("mousemove", function (e) {
+    var rect = canvasEl.getBoundingClientRect();
+    var mx = e.clientX - rect.left;   // 相对 canvas 的 x（CSS 像素）
+    var my = e.clientY - rect.top;    // 相对 canvas 的 y（CSS 像素）
+    // 画线模式下：不显示十字线/tooltip，光标固定为十字
+    if (drawMode) {
+      crossX = -1; crossY = -1; hideTip();
+      canvasEl.style.cursor = "crosshair";
+      return;
+    }
+    crossX = mx; crossY = my;
+    // 命中检测：只要竖线与 K 线横轴区间一致即命中（无需 y 对齐，十字线贯穿全图）
+    var hit = null, hi = -1;
+    for (var i = 0; i < hitRects.length; i++) {
+      var r = hitRects[i];
+      if (mx >= r.x0 && mx <= r.x1) { hit = r; hi = i; break; }
+    }
+    hoverIndex = hi;
+    // 光标：横轴对齐 K 线 → 手型手势；否则 → 十字瞄准线
+    canvasEl.style.cursor = hit ? "pointer" : "crosshair";
+    if (hit) showTip(hit.candle);
+    else hideTip();
+    refresh();
+  });
+  canvasEl.addEventListener("mouseleave", function () {
+    hoverIndex = -1; hideTip(); crossX = -1; crossY = -1;
+    canvasEl.style.cursor = "crosshair";
+    refresh();
+  });
+
+  // ---- 滚轮缩放：改变可见 K 线根数（以鼠标位置为锚点） ----
+  canvasEl.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    if (!allCandles.length) return;
+    var rect = canvasEl.getBoundingClientRect();
+    var mx = e.clientX - rect.left;
+    var plotW = plotRect ? plotRect.plotW : rect.width;
+    // 鼠标所在位置对应的可见索引比例（0=最左，1=最右）
+    var frac = Math.max(0, Math.min(1, (mx - plotRect.padL) / plotW));
+    var oldCount = visibleCount;
+    var factor = e.deltaY < 0 ? 0.82 : 1.22;   // 上滚放大（少看几根），下滚缩小（多看几根）
+    var newCount = Math.round(visibleCount * factor);
+    newCount = Math.max(MIN_VISIBLE, Math.min(MAX_VISIBLE, newCount));
+    if (newCount === visibleCount) return;
+    // 保持鼠标下方那根 K 线的锚点位置：调整 offset
+    var delta = newCount - oldCount;
+    // 缩小时（newCount>oldCount）向左扩展，放大时向右收缩，以鼠标为锚
+    // 语义：offset 从最右端（最新）往左数；锚点在右端(frac→1)时 offset 不变，在左端(frac→0)时 offset 随 delta 变化
+    var offsetDelta = Math.round(delta * (1 - frac));
+    visibleCount = newCount;
+    offset = Math.max(0, offset + offsetDelta);
+    // 越界修正
+    var maxOffset = Math.max(0, allCandles.length - visibleCount);
+    if (offset > maxOffset) offset = maxOffset;
+    // 若左侧数据不足（offset 接近 0 且还想看更早），尝试加载更多历史
+    if (offset < 5 && allCandles.length < 3000) loadMoreHistory();
+    refresh();
+    updateFootMeta();
+  }, { passive: false });
+
+  // ---- 拖拽平移：左右拖动查看更早/更新的 K 线 ----
+  var dragging = false, dragStartX = 0, dragStartOffset = 0;
+  // 像素坐标 → {t, price}（用于画线锚点）
+  function pxToAnchor(mx, my) {
+    var pr = plotRect;
+    if (!pr || !pr.candles || !pr.xToT) return null;
+    var t = pr.xToT(mx);
+    var price = pr.maxP - (my - pr.padT) / pr.priceH * (pr.maxP - pr.minP);
+    return { t: t, price: price };
+  }
+  canvasEl.addEventListener("mousedown", function (e) {
+    if (drawMode) {
+      // 画线模式：记录起点
+      var rect = canvasEl.getBoundingClientRect();
+      var mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      var anchor = pxToAnchor(mx, my);
+      if (!anchor) return;
+      drawingDraft = { type: drawMode, p1: anchor, p2: anchor };
+      canvasEl.style.cursor = "crosshair";
+      refresh();
+      return;
+    }
+    dragging = true;
+    dragStartX = e.clientX;
+    dragStartOffset = offset;
+    canvasEl.style.cursor = "grabbing";
+  });
+  window.addEventListener("mousemove", function (e) {
+    if (drawMode && drawingDraft) {
+      // 画线模式：更新草稿终点
+      var rect2 = canvasEl.getBoundingClientRect();
+      var mx2 = e.clientX - rect2.left, my2 = e.clientY - rect2.top;
+      var anchor2 = pxToAnchor(mx2, my2);
+      if (anchor2) { drawingDraft.p2 = anchor2; refresh(); }
+      return;
+    }
+    if (!dragging) return;
+    var rect = canvasEl.getBoundingClientRect();
+    var plotW = plotRect ? plotRect.plotW : rect.width;
+    var dx = e.clientX - dragStartX;
+    // 拖拽方向（用户确认）：往左拖（dx<0）→ 看更新（offset 减小），往右拖（dx>0）→ 看更早（offset 增大）
+    // offset 增大 = 取更旧段（visibleCandles 从最新端往左切），故 idxDelta 与 dx 同号
+    var idxDelta = Math.round(dx / (plotW / visibleCount));
+    var newOffset = Math.max(0, dragStartOffset + idxDelta);
+    var maxOffset = Math.max(0, allCandles.length - visibleCount);
+    if (newOffset > maxOffset) newOffset = maxOffset;
+    offset = newOffset;
+    // 接近最左端时自动加载更多历史
+    if (offset < 5 && allCandles.length < 3000) loadMoreHistory();
+    hideTip(); crossX = -1; crossY = -1;
+    refresh();
+    updateFootMeta();
+  });
+  window.addEventListener("mouseup", function () {
+    if (drawMode && drawingDraft) {
+      // 完成画线：草稿转正
+      if (drawingDraft.p1 && drawingDraft.p2 &&
+          (Math.abs(drawingDraft.p2.t - drawingDraft.p1.t) > 1 || Math.abs(drawingDraft.p2.price - drawingDraft.p1.price) > 0)) {
+        drawings.push(drawingDraft);
+      }
+      drawingDraft = null;
+      // 画完一条后保持画线模式，可继续画下一条
+      refresh();
+      return;
+    }
+    if (dragging) { dragging = false; canvasEl.style.cursor = "crosshair"; }
+  });
+
+  var ws = null;
+  var wsCoin = null, wsInterval = null;   // 当前 WS 已订阅的币 / 周期
+  function connectWS() {
+    try { ws = new WebSocket("wss://api.hyperliquid.xyz/ws"); }
+    catch (e) { return; }
+    ws.onopen = function () {
+      wsCoin = null; wsInterval = null;   // 重连后需重新订阅
+      subscribeAll();
+    };
+    ws.onmessage = function (e) {
+      try {
+        var msg = JSON.parse(e.data);
+        if (msg.channel === "trades" && msg.data && msg.data.length) {
+          var last = msg.data[msg.data.length - 1];
+          if (last && last.px != null) updateChartPrice(parseFloat(last.px));
+        } else if (msg.channel === "candle" && msg.data) {
+          applyLiveCandle(msg.data);
+        }
+      } catch (err) {}
+    };
+    ws.onclose = function () { setTimeout(connectWS, 5000); };
+    ws.onerror = function () {};
+  }
+  // 订阅当前币对的 trades + candle（自动退订旧的币/周期）
+  function subscribeAll() {
+    if (!ws || ws.readyState !== 1) return;
+    // 退订旧币
+    if (wsCoin && wsCoin !== currentCoin) {
+      ws.send(JSON.stringify({ method: "unsubscribe", subscription: { type: "trades", coin: wsCoin } }));
+      if (wsInterval) ws.send(JSON.stringify({ method: "unsubscribe", subscription: { type: "candle", coin: wsCoin, interval: wsInterval } }));
+    } else if (wsCoin === currentCoin && wsInterval && wsInterval !== intervalToStr(currentInterval)) {
+      // 同币但周期变了，退订旧周期 candle
+      ws.send(JSON.stringify({ method: "unsubscribe", subscription: { type: "candle", coin: wsCoin, interval: wsInterval } }));
+    }
+    // 订阅新
+    var iv = intervalToStr(currentInterval);
+    if (wsCoin !== currentCoin) {
+      ws.send(JSON.stringify({ method: "subscribe", subscription: { type: "trades", coin: currentCoin } }));
+    }
+    ws.send(JSON.stringify({ method: "subscribe", subscription: { type: "candle", coin: currentCoin, interval: iv } }));
+    wsCoin = currentCoin;
+    wsInterval = iv;
+  }
+
+  $("btn-back").addEventListener("click", function () { window.close(); });
+  var tfBtns = document.querySelectorAll(".btn.tf");
+  tfBtns.forEach(function (b) {
+    b.addEventListener("click", function () {
+      tfBtns.forEach(function (x) { x.classList.remove("active"); });
+      b.classList.add("active");
+      currentInterval = parseInt(b.getAttribute("data-m"), 10);
+      prevInterval = currentInterval;
+      offset = 0;   // 切换周期后回到最新
+      drawings = []; drawingDraft = null;   // 切周期后画线失效（时间戳跨度变化）
+      subscribeAll();
+      fetchKline();
+    });
+  });
+
+  // 指标切换
+  $("btn-ma").addEventListener("click", function () {
+    showMA = !showMA;
+    this.classList.toggle("active", showMA);
+    refresh();
+  });
+  $("btn-vol").addEventListener("click", function () {
+    showVol = !showVol;
+    this.classList.toggle("active", showVol);
+    refresh();
+  });
+  $("btn-macd").addEventListener("click", function () {
+    showMACD = !showMACD;
+    this.classList.toggle("active", showMACD);
+    refresh();
+  });
+
+  // 画线工具切换
+  var drawBtns = { line: $("btn-line"), fib: $("btn-fib") };
+  function setDrawMode(mode) {
+    // 若点击的是当前已激活的工具，则取消激活（回到普通浏览模式）
+    drawMode = (drawMode === mode) ? null : mode;
+    drawingDraft = null;
+    $("btn-line").classList.toggle("active", drawMode === 'line');
+    $("btn-fib").classList.toggle("active", drawMode === 'fib');
+    canvasEl.style.cursor = drawMode ? "crosshair" : "crosshair";
+    refresh();
+  }
+  $("btn-line").addEventListener("click", function () { setDrawMode('line'); });
+  $("btn-fib").addEventListener("click", function () { setDrawMode('fib'); });
+  $("btn-clear-draw").addEventListener("click", function () {
+    drawings = [];
+    drawingDraft = null;
+    refresh();
+  });
+
+  window.addEventListener("resize", function () { refresh(); });
+
+  // 监听主进程推送的「切换币对」（悬浮窗点击 K线 时若已开窗，会同步币对）
+  if (window.btcWidget && window.btcWidget.onChartCoin) {
+    window.btcWidget.onChartCoin(function (coin) {
+      switchCoin(coin);
+      $("coin-select").value = coin.toUpperCase();
+    });
+  }
+
+  // 启动
+  initCoinSelect();
+  applyCoinUI(currentCoin);
+  fetchKline();          // 初次加载（跳到最新）
+  fetchPriceRest();
+  connectWS();
+  setInterval(function () { fetchKline(true); }, 30000);   // K线 30 秒静默增量更新（保留视窗位置）
+  setInterval(fetchPriceRest, 30000);   // 涨跌颜色 30 秒刷新
+})();
+</script>
+</body>
+</html>

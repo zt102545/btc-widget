@@ -1,0 +1,14 @@
+{
+  "name": "btc-widget",
+  "version": "1.0.0",
+  "description": "BTC 悬浮窗桌面应用（置顶无边框悬浮窗 + K线图）",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "electron": "^45.6.1"
+  }
+}
